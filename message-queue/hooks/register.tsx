@@ -22,12 +22,33 @@ export const preview = (text: string, width: number) => {
 const isItems = (v: unknown): v is Item[] =>
   Array.isArray(v) && v.every(i => i && typeof i.id === 'string' && typeof i.text === 'string')
 
-// The queue is kept per project folder so it outlives the session.
+// The queue is kept per project folder so it outlives the session. The store
+// is the source of truth: several Claude Code windows (or a --resume in a new
+// process) share it, so every change reads it afresh instead of writing this
+// process's copy over what another one saved.
 let storeKey = 'queue:'
 
+const SYNC_MS = 2000
+
+const load = async ($: EngineInterface): Promise<Item[]> => {
+  const kept = await $.store.get(storeKey)
+  return isItems(kept) ? kept : []
+}
+
+const same = (a: Item[], b: Item[]) =>
+  a.length === b.length && a.every((i, n) => i.id === b[n]!.id && i.text === b[n]!.text)
+
+/** Brings this window's copy in line with the store. */
+const sync = async ($: EngineInterface) => {
+  const kept = await load($)
+  if (!same(kept, await read($, itemsAtom))) await update($, itemsAtom, () => kept)
+  return kept
+}
+
 const change = async ($: EngineInterface, fn: (list: Item[]) => Item[]) => {
-  const list = await update($, itemsAtom, fn)
+  const list = fn(await load($))
   await $.store.set(storeKey, list)
+  await update($, itemsAtom, () => list)
   return list
 }
 
@@ -39,7 +60,7 @@ const openPane = ($: EngineInterface, focus: boolean) =>
 
 /** The selected item, or the first when the selection is gone. */
 const current = async ($: EngineInterface) => {
-  const list = await read($, itemsAtom)
+  const list = await sync($)
   const id = await read($, selectedAtom)
   return list.find(i => i.id === id) ?? list[0]
 }
@@ -65,7 +86,7 @@ const sendSelected = async ($: EngineInterface) => {
 
 const sendAll = async ($: EngineInterface) => {
   const editing = await read($, editingAtom)
-  for (const item of await read($, itemsAtom)) if (item.id !== editing) await send($, item)
+  for (const item of await sync($)) if (item.id !== editing) await send($, item)
 }
 
 const editSelected = async ($: EngineInterface) => {
@@ -146,10 +167,9 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     storeKey = `queue:${e.cwd}`
-    if ((await read($, itemsAtom)).length === 0) {
-      const kept = await $.store.get(storeKey)
-      if (isItems(kept) && kept.length) await update($, itemsAtom, () => kept)
-    }
+    await sync($)
+    // Pick up what other windows of the same folder add, send or delete.
+    $.clock.every(SYNC_MS, () => { void sync($) })
     await $.command.register({
       name: 'queue',
       description: 'Queue a message for later, or open the queue',
@@ -164,7 +184,7 @@ export const register: Register = (on, options) => {
     if (!text) {
       // /queue alone toggles the pane.
       if (!(await togglePane($))) return { text: 'Queue closed.' }
-      const n = (await read($, itemsAtom)).length
+      const n = (await sync($)).length
       return { text: n ? `${n} queued.` : 'The queue is empty. Add with /queue <message>.' }
     }
     const list = await add($, text)
@@ -180,7 +200,7 @@ export const register: Register = (on, options) => {
     const editing = await read($, editingAtom)
     if (editing) {
       await update($, editingAtom, () => '')
-      const list = await read($, itemsAtom)
+      const list = await sync($)
       if (list.some(i => i.id === editing)) {
         await change($, all => all.map(i => (i.id === editing ? { ...i, text } : i)))
       } else {
@@ -205,7 +225,7 @@ export const register: Register = (on, options) => {
       const ran = await next(e)
       if (e.reason === 'answer' && e.agentId === undefined) {
         const editing = await read($, editingAtom)
-        const first = (await read($, itemsAtom)).find(i => i.id !== editing)
+        const first = (await sync($)).find(i => i.id !== editing)
         if (first) void send($, first)
       }
       return ran

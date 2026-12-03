@@ -134,3 +134,34 @@ test('edit puts the text in the box and Enter saves it back in place, unsent', a
   expect(sent).toEqual(['one, edited'])
   await ui.unmount()
 })
+
+test('the store is the truth: items saved by another window are kept, not overwritten', async ($, on) => {
+  // A store another Claude Code window of the same folder writes to as well.
+  const disk: Record<string, unknown> = {}
+  on('store.get', (_, e) => ({ value: disk[e.key] }))
+  on('store.set', (_, e) => {
+    disk[e.key] = JSON.parse(JSON.stringify(e.value))
+    return { value: undefined }
+  })
+  on('command.register', () => ({ value: { command: 'queue' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/p', surface: 'terminal', isInteractive: true })
+  await $.command.run({ command: 'queue', args: 'mine', ...typed })
+
+  // The other window adds one after this one loaded the queue.
+  const kept = disk['queue:/p'] as { id: string; text: string }[]
+  disk['queue:/p'] = [...kept, { id: 'other', text: 'from the other window' }]
+
+  // Adding here must not drop it.
+  await $.command.run({ command: 'queue', args: 'mine again', ...typed })
+  expect((disk['queue:/p'] as { text: string }[]).map(i => i.text)).toEqual([
+    'mine',
+    'from the other window',
+    'mine again',
+  ])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ type: 'Text', text: /from the other window/ })).toBeDefined()
+  await ui.unmount()
+})
