@@ -13,6 +13,8 @@ declare module 'claude-code' {
       toolMs: number
       /** Cumulative ms between the main loop's turns (waiting on the person). */
       idleMs: number
+      turnBase: number | null
+      fiveMode: 'turn' | 'hour'
     }
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "usage-status",
-  "version": "0.11.0",
-  "description": "Shows the 5h and weekly Claude usage windows as progress bars, and their hourly rate, above the prompt",
+  "version": "0.12.0",
+  "description": "Shows the 5h and weekly Claude usage windows as progress bars, the 5h cost of the last interaction and the weekly hourly rate, above the prompt",
   "types": "./types/index.d.ts",
   "userConfig": {
     "barColors": {

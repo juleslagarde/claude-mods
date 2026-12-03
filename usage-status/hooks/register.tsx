@@ -19,8 +19,16 @@ const pendingTools = new Set<string>()
 let toolsSince: number | null = null
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
 
+// 5h percent when the current (or last) interaction started.
+const turnBaseAtom = atom({ plugin: 'usage-status', key: 'turnBase' } as const, null)
+// What the 5h segment shows: the last interaction's cost, or the last hour's.
+const fiveModeAtom = atom({ plugin: 'usage-status', key: 'fiveMode' } as const, 'turn')
+const TOGGLE_COMMAND = 'usage-5h'
+
 const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'week' }
 const ACCENTS: Record<string, string> = { five_hour: 'claude', seven_day: 'permission' }
+// Windows that show their hourly rate; the 5h one shows the last interaction's cost instead.
+const RATE_KINDS = new Set(['seven_day'])
 const HOUR_MS = 60 * 60 * 1000
 const MAX_SAMPLES = 5000
 
@@ -192,12 +200,41 @@ async function record($: EngineInterface, limits: SessionRateLimit[], event: str
   await update($, historyAtom, history => nextHistory(history, limits, now))
 }
 
+// Points the 5h window gained since the interaction started; a drop below
+// the baseline is a window reset, counted from 0.
+function turnDelta(base: number | null, l: SessionRateLimit): number | null {
+  if (base === null) return null
+  return l.percentUsed >= base ? l.percentUsed - base : l.percentUsed
+}
+
+// Points gained over the last hour, from the reading just before the cutoff
+// on; a drop is a window reset, counted from 0. Null with no reading yet.
+function lastHour(samples: Sample[] | undefined, now: number): number | null {
+  if (!samples?.length) return null
+  const cutoff = now - HOUR_MS
+  let start = samples.findIndex(s => s.t >= cutoff)
+  if (start < 0) return 0
+  start = Math.max(0, start - 1)
+  let points = 0
+  for (let i = start + 1; i < samples.length; i++) {
+    const prev = samples[i - 1]!
+    const cur = samples[i]!
+    points += cur.pct >= prev.pct ? cur.pct - prev.pct : cur.pct
+  }
+  return points
+}
+
 export const register: Register = (on, options) => {
   const cfg = readConfig(options)
 
   on('session.start', async ($, e, next) => {
     const ran = await next(e)
     $.ui.status(undefined)
+    await $.command.register({
+      name: TOGGLE_COMMAND,
+      description: 'Switch the 5h usage between last interaction and last hour',
+      immediate: true,
+    })
     await record($, (await $.session.usage()).rateLimits, 'session.start')
     return ran
   })
@@ -240,7 +277,19 @@ export const register: Register = (on, options) => {
       idleSince = null
       await update($, idleMsAtom, ms => (ms ?? 0) + spent)
     }
+    // A message of the person's: the 5h percent the interaction's Δ counts from.
+    if (e.agentId === undefined && e.text !== '') {
+      let limits = await read($, limitsAtom)
+      if (!limits.length) limits = (await $.session.usage()).rateLimits
+      const five = limits.find(l => l.kind === 'five_hour')
+      await update($, turnBaseAtom, () => five?.percentUsed ?? null)
+    }
     return next(e)
+  })
+
+  on('command.run', { command: TOGGLE_COMMAND }, async $ => {
+    const mode = await update($, fiveModeAtom, m => (m === 'turn' ? 'hour' : 'turn'))
+    return { text: `5h usage: ${mode === 'turn' ? 'last interaction' : 'last hour'}` }
   })
 
   on('session.measure', async ($, e, next) => {
@@ -253,6 +302,8 @@ export const register: Register = (on, options) => {
 
     const limits = (await read($, limitsAtom)).filter(l => l.kind in LABELS)
     const history = await read($, historyAtom)
+    const turnBase = await read($, turnBaseAtom)
+    const fiveMode = await read($, fiveModeAtom)
     const now = await $.clock.now()
     const { Box, Text } = $.ui.resolve(e)
     // Other mods' bands share the row on the left while there is room; the
@@ -277,9 +328,13 @@ export const register: Register = (on, options) => {
         {limits.map((l, i) => {
           const filled = Math.min(cfg.cells, Math.max(0, Math.round((l.percentUsed / 100) * cfg.cells)))
           const color = colorAt(cfg.barStops, l.percentUsed, cfg.blend)
-          const rate = sessionRate(history[l.kind], cfg.minSpanMs)
+          const rate = RATE_KINDS.has(l.kind) ? sessionRate(history[l.kind], cfg.minSpanMs) : null
           const ratio = rate === null ? null : paceRatio(rate, l, now)
           const rateColor = colorAt(cfg.rateStops, ratio ?? 0, cfg.blend)
+          const delta =
+            l.kind !== 'five_hour' ? null
+            : fiveMode === 'hour' ? lastHour(history[l.kind], now)
+            : turnDelta(turnBase, l)
           return (
             <Text key={l.kind}>
               {i > 0 ? <Text dimColor>  │  </Text> : ''}
@@ -289,6 +344,7 @@ export const register: Register = (on, options) => {
               <Text color={color} bold>{Math.round(l.percentUsed)}%</Text>
               <Text dimColor>{cfg.left.repeat(cfg.cells - filled)}▏</Text>
               {rate === null ? '' : <Text color={rateColor}> ◆ +{rate.toFixed(1)}/h</Text>}
+              {delta === null ? '' : <Text dimColor> {fiveMode === 'hour' ? '1h' : 'Δ'} +{delta.toFixed(1)}</Text>}
               <Text dimColor>{formatReset(l.resetsAt, l.kind === 'seven_day')}</Text>
             </Text>
           )
