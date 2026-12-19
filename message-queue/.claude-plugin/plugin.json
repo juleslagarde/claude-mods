@@ -1,13 +1,13 @@
 {
   "name": "message-queue",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "description": "Keep messages in a to-do style queue and choose when each one is sent to Claude",
   "types": "./types/index.d.ts",
   "userConfig": {
     "autoSend": {
       "type": "boolean",
       "title": "Auto-send",
-      "description": "When Claude finishes answering, send the next queued message by itself. Off: nothing is sent until you send it.",
+      "description": "When Claude finishes answering, send the next queued message by itself. Off: only timed messages go by themselves. This is the default for a project folder until you switch it there, with o in the queue pane or /queue auto.",
       "default": false
     },
     "captureWaitSubmit": {

@@ -4,31 +4,43 @@ Mods for [Claude Code](https://claude.com/claude-code).
 
 ## message-queue
 
-Keeps messages in a to-do style queue and lets you choose when each one is sent to Claude. Nothing in the queue reaches Claude until you send it.
+Keeps messages in a to-do style queue and lets you choose when each one is sent to Claude. A message leaves the queue when you send it, at the time you gave it, or, with auto-send on, when Claude finishes answering.
 
 ```
 ▸ 1: fix the flaky login test
-  2: then update the changelog
+  2: ⏰ 14:30 · then update the changelog
   3: bump the version to 1.4
 
-s: send  e: edit  d: delete  k: up  j: down  a: send all  n: queue the draft
+s: send  e: edit  t: time  d: delete  k: up  j: down  a: send all  n: queue the draft
+
+Options
+o: auto-send in this folder: off
+x: ctrl+x enter queues the draft: on
+b: line above the prompt: on
 ```
 
 Adding a message:
 
 - `/queue <message>` adds it, also while Claude is working.
+- `/queue at 14:30 <message>` or `/queue in 20m <message>` adds it with a time.
 - `ctrl+x enter` queues what is in the prompt box instead of sending it.
 - `n` in the pane queues what is in the prompt box.
 
-`/queue` alone opens the pane, and closes it when it is open; a line above the prompt shows how many messages wait and the next one, and clicking it opens or closes the pane. In the pane, a digit selects a message and a letter acts on it: send it, edit it, delete it, or move it up or down. Edit puts the message's text in the prompt box; Enter there saves the new text back to the same place in the queue without sending it, and `c` in the pane cancels the edit. Send all sends every message in order, each as its own turn. A message sent while Claude is working goes in when the current turn ends.
+`/queue` alone opens the pane, and closes it when it is open; a line above the prompt shows how many messages wait and the next one, and clicking it opens or closes the pane. In the pane, a digit selects a message and a letter acts on it: send it, edit it, delete it, or move it up or down. Edit puts the message's text in the prompt box; Enter there saves the new text back to the same place in the queue without sending it, and `c` in the pane cancels the edit. Send all sends every message without a time, in order, each as its own turn. A message sent while Claude is working goes in when the current turn ends.
 
-The queue is kept per project folder and survives a restart. Two sessions open in the same folder share the saved list, the last one to change it winning.
+`t` gives the selected message a time, changes it, or with an empty field takes it away: `14:30` or `14h30` (the next one to come), `tomorrow 9:00`, or a delay, `+20m`, `+1h30`. Claude Code must be open in the folder at that time. If Claude is working, the message goes in when the turn ends. A message more than 10 minutes late, because nothing was open or the computer slept, is not sent: it stays in the queue marked `missed`, for you to send or retime.
+
+`o`, or `/queue auto` (`on`, `off`), switches auto-send for the project folder. It starts with the next answer: switching it on while Claude is idle sends nothing yet. Timed messages keep to their time.
+
+The queue is kept per project folder and survives a restart. Sessions open in the same folder share it, and each message is sent by one of them only.
 
 ### Settings
 
+All three can be switched in the pane with `o`, `x` and `b`, or in the `/plugin` menu. `x` and `b` change the same setting as `/plugin`, for every folder; `o` applies to the project folder only.
+
 | Setting | Default | Meaning |
 |---|---|---|
-| Auto-send | off | When Claude finishes answering, the next queued message is sent by itself; an interrupted turn sends nothing |
+| Auto-send | off | When Claude finishes answering, the next queued message is sent by itself; an interrupted turn sends nothing. The default for folders where you have not switched it with `o` or `/queue auto` |
 | Queue on ctrl+x enter | on | ctrl+x enter queues the draft instead of sending it |
 | Show count above the prompt | on | The line above the prompt while the queue is not empty |
 
